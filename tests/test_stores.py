@@ -35,7 +35,7 @@ class FakeClock:
         return self.start + timedelta(seconds=self.seconds)
 
 
-@pytest.fixture(params=["memory", "redis", "mongo-fake", "mongo-real"])
+@pytest.fixture(params=["memory", "redis", "redis-real", "mongo-fake", "mongo-real"])
 async def backend(request):
     """Yield `(store, advance_time)` for one backend."""
     clock = FakeClock()
@@ -44,6 +44,19 @@ async def backend(request):
     elif request.param == "redis":
         client = FakeAsyncRedis()
         yield RedisStore(client), asyncio.sleep
+        await client.aclose()
+    elif request.param == "redis-real":
+        url = os.environ.get("PAYINBOX_TEST_REDIS_URL")
+        if not url:
+            pytest.skip("PAYINBOX_TEST_REDIS_URL not set")
+        from redis.asyncio import Redis
+
+        client = Redis.from_url(url)
+        # A prefix of its own, so a shared server is left as it was found.
+        prefix = f"payinbox-test-{secrets.token_hex(4)}:"
+        yield RedisStore(client, prefix=prefix), asyncio.sleep
+        async for key in client.scan_iter(f"{prefix}*"):
+            await client.delete(key)
         await client.aclose()
     elif request.param == "mongo-fake":
         yield MongoStore(FakeCollection(), clock=clock.utcnow), clock.advance

@@ -433,31 +433,45 @@ event types for `--event`.
 
 ## What is and is not verified
 
-Verified by the test suite, on Python 3.10 on Windows:
+Verified by the test suite (Python 3.10, Windows):
 
-- Signature code against RFC 4231 test case 2 and against vectors computed
-  with the standard library outside payinbox.
-- The parsing of every modelled event type, from sample payloads shaped like
+- **Signatures**, against RFC 4231 test case 2, against vectors computed with
+  the standard library outside payinbox, and against the gateways' own SDK
+  test vectors: the webhook body and signature that `razorpay-python` asserts
+  on, and the `Authorization` value that `phonepe-pg-sdk-python` asserts on
+  (`tests/test_sdk_vectors.py`).
+- **Parsing** of every modelled event type, from sample payloads shaped like
   the ones in the gateways' documentation.
-- The store contract, for each store, as far as the next list allows. The
-  suite also sends 50 claims for one key at once and expects one winner. For
-  `MemoryStore` and the fake Mongo collection nothing suspends, so those
-  claims run one after another and that test is not a race.
-- The FastAPI responses in the table above, and the command-line tool, in
+- **The store contract** for every store. Without a server it runs against
+  `MemoryStore`, fakeredis and a small fake Mongo collection; for those the
+  "50 claims at once" test is not a real race, because nothing suspends.
+- **The FastAPI responses** in the table above, and the command-line tool, in
   process over `httpx.ASGITransport`.
+
+Verified against real servers on 30 November 2026 (Redis 7.4 and MongoDB 7.0
+in Docker), with the commands in [Development](#development):
+
+- **Redis**: the whole store contract, including lease expiry on the server's
+  own clock and the Lua scripts on a real server.
+- **MongoDB**: the whole store contract. The upsert claim is atomic under a
+  real race, `ensure_indexes()` creates the TTL index, the TTL monitor removes
+  an expired document, and BSON's millisecond datetimes do not disturb the
+  expiry comparisons.
+- **Real races** (`tests/test_real_servers.py`): claims for the same keys sent
+  at once over four separate connections give exactly one winner per key, on
+  both servers. Twenty deliveries of one webhook through `Inbox`, spread over
+  four connections, run the handler once.
+- **The tracker recipe** above, against MongoDB: in order, and with 96 writes
+  racing over four connections, the highest status is what ends up stored.
+- **The command-line tool over a real socket**: all three variants for all
+  three gateways against an app served by uvicorn, with Redis and MongoDB
+  behind it.
 
 Not verified:
 
-- **Redis** is tested only against fakeredis, which runs the Lua scripts
-  through lupa. No real Redis server or cluster has been used.
-- **MongoDB** is tested only against a small fake collection, which checks
-  the store's filters and branching and nothing about MongoDB itself: not
-  that the upsert is atomic under a real race, not the TTL index, not BSON's
-  millisecond truncation of datetimes. The same suite runs against a real
-  server when `PAYINBOX_TEST_MONGO_URL` is set; that run has not been done.
-  The tracker recipe above has likewise not been run against a real server.
-- **Provider behaviour** is taken from the gateways' documentation and SDKs
-  and has not been confirmed against live traffic. The open questions:
+- **Live gateway traffic.** Everything about the gateways comes from their
+  documentation and SDKs; no webhook from a real Razorpay, Cashfree or PhonePe
+  account has been received yet. The open questions:
   - Cashfree: the unit of `x-webhook-timestamp`. A value of 13 or more
     digits is treated as milliseconds.
   - Cashfree: whether a retry is signed again with a new timestamp. This is
@@ -469,12 +483,18 @@ Not verified:
   - Razorpay: whether a retry's body is byte-identical to the first
     delivery. Modelled events do not depend on it. Unknown event types are
     keyed on the body, so a differing retry would run the handler again.
-  - PhonePe: the letter case of the `Authorization` value and whether it has
-    a prefix. The last whitespace-separated token is compared
-    case-insensitively.
-- The command-line tool has not been run against a server over a real
-  socket.
-- The name `payinbox` has not been checked against PyPI.
+  - PhonePe: whether a live `Authorization` value ever carries a prefix or
+    upper-case hex. The SDK's own test value is bare lower-case hex; the
+    last whitespace-separated token is compared case-insensitively.
+- **Redis Cluster and replica sets.** The real-server runs used one Redis
+  node and one standalone MongoDB node.
+- **More than 100 webhooks in flight on one Redis client.** redis-py's
+  connection pool allows 100 connections by default and raises beyond that,
+  which the gateway sees as a 500 and retries. Raise `max_connections` if you
+  expect that load.
+
+The name `payinbox` was free on PyPI on 30 November 2026; it is not published
+there yet.
 
 Not supported: PhonePe's HMAC mode (`x-phonepe-checksum-*` headers), PhonePe's
 legacy `X-VERIFY` callbacks, fetching PhonePe's OAuth token, synchronous
@@ -492,11 +512,19 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-To run the store suite against a real MongoDB as well:
+Tests that need a real server are skipped unless you point them at one:
 
 ```
-PAYINBOX_TEST_MONGO_URL=mongodb://localhost:27017 python -m pytest tests/test_stores.py -q
+docker run -d --name payinbox-redis -p 127.0.0.1:6379:6379 redis:7-alpine
+docker run -d --name payinbox-mongo -p 127.0.0.1:27017:27017 mongo:7
+
+export PAYINBOX_TEST_REDIS_URL=redis://127.0.0.1:6379/0
+export PAYINBOX_TEST_MONGO_URL=mongodb://127.0.0.1:27017
+python -m pytest -q
 ```
+
+The Redis tests use a random key prefix and the MongoDB tests a random
+collection in the `payinbox_test` database; both clean up after themselves.
 
 The design and the research behind it are in `docs/plan.md` and
 `docs/research/brief.md`.
