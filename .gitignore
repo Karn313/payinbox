@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .idea/
+# Source for docs/demo.gif (kept locally, not published)
+docs/demo/

@@ -21,6 +21,10 @@ httpx = ["httpx"]
 [project.scripts]
 payinbox = "payinbox.cli:main"
 
+# The source archive is the library only: no docs, no README animation.
+[tool.hatch.build.targets.sdist]
+exclude = ["/docs"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/payinbox"]
 

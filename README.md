@@ -2,6 +2,8 @@
 
 A webhook inbox for Razorpay, Cashfree and PhonePe, for Python and FastAPI.
 
+![How payinbox handles a webhook: verify, claim, normalise, track](docs/demo.gif)
+
 The gateways' own SDK helpers stop at checking a signature. payinbox does that
 step on the raw request bytes and then handles what comes after it: it turns
 each webhook into one `Event` shape, makes sure your handler runs once per
